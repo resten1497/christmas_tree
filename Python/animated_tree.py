@@ -2,17 +2,20 @@
 """
 Animated Christmas tree rendered in terminal using curses.
 
+Features:
 - Spiral lights (yellow/white/red) with flicker
 - Bokeh background
 - Falling snow and ground accumulation
 - Twinkling star at the top
+
 Quit: press 'q'
 """
+
 import curses
+import locale
 import math
 import random
 import time
-import locale
 
 locale.setlocale(locale.LC_ALL, "")
 
@@ -54,21 +57,21 @@ SNOW_FRONT_CHARS = ["*", "+", "❄", "✼"]
 BOKEH_CHARS = ["○", "◌", "◯", "∙", "·"]
 
 
-def clamp(v, lo, hi):
-    """Clamp numeric value v into the inclusive range [lo, hi]."""
+def clamp(v: int, lo: int, hi: int) -> int:
+    """Clamp integer v to [lo, hi]."""
     return lo if v < lo else hi if v > hi else v
 
 
-def safe_add(stdscr, y, x, s, attr=0):
-    """Safely draw string s at (y, x) with attr; ignore curses boundary errors."""
+def safe_add(stdscr, y: int, x: int, s: str, attr: int = 0) -> None:
+    """Safely draw text to curses screen; ignore out-of-bounds errors."""
     try:
         stdscr.addstr(y, x, s, attr)
     except curses.error:
         pass
 
 
-def init_colors():
-    """Initialize curses color pairs and return mapping dict P."""
+def init_colors() -> dict[str, int]:
+    """Initialize curses color pairs and return a name->pair_id mapping."""
     curses.start_color()
     curses.use_default_colors()
     P = {
@@ -91,9 +94,9 @@ def init_colors():
 
 
 def build_tree(height: int):
-    """Build tree geometry and return (width, total_h, leaves_set, trunk_set)."""
+    """Build tree geometry (leaves + trunk) and return width/height and cell sets."""
     width = 2 * height - 1
-    leaves = set()
+    leaves: set[tuple[int, int]] = set()
     for r in range(height):
         w = 2 * r + 1
         pad = (width - w) // 2
@@ -103,7 +106,7 @@ def build_tree(height: int):
     trunk_h = max(2, height // 4)
     trunk_w = max(3, (height // 6) * 2 + 1)
     trunk_pad = (width - trunk_w) // 2
-    trunk = set()
+    trunk: set[tuple[int, int]] = set()
     base_r = height
     for rr in range(trunk_h):
         r = base_r + rr
@@ -114,9 +117,9 @@ def build_tree(height: int):
     return width, total_h, leaves, trunk
 
 
-def classify_leaf_edges(leaves):
-    """Return a set of leaf cells that lie on the outer edge (for stronger shading)."""
-    edge = set()
+def classify_leaf_edges(leaves: set[tuple[int, int]]) -> set[tuple[int, int]]:
+    """Return leaf cells that are on the outer edge for bolder rendering."""
+    edge: set[tuple[int, int]] = set()
     for (r, c) in leaves:
         if (
             (r, c - 1) not in leaves
@@ -128,9 +131,9 @@ def classify_leaf_edges(leaves):
     return edge
 
 
-def init_bokeh(max_x, max_y, P):
-    """Create initial bokeh particles for the top region of the screen."""
-    bokeh = []
+def init_bokeh(max_x: int, max_y: int, P: dict[str, int]) -> list[dict]:
+    """Initialize bokeh particles for background ambience."""
+    bokeh: list[dict] = []
     colors = [P["YELLOW"], P["CYAN"], P["MAGENTA"], P["WHITE"], P["BLUE"]]
     for _ in range(BOKEH_COUNT):
         bokeh.append(
@@ -147,18 +150,24 @@ def init_bokeh(max_x, max_y, P):
     return bokeh
 
 
-def build_spiral_lights(height, leaves, count, bulb_step, P):
-    """Build spiral wire points and bulb list to simulate wrapped string lights."""
+def build_spiral_lights(
+    height: int,
+    leaves: set[tuple[int, int]],
+    count: int,
+    bulb_step: int,
+    P: dict[str, int],
+):
+    """Build spiral wire path and bulb positions for tree lighting."""
     width = 2 * height - 1
     center = width // 2
     turns = 4.15
 
-    bulbs = []
-    wires = set()
+    bulbs: list[dict] = []
+    wires: set[tuple[int, int]] = set()
 
     for si in range(count):
         offset = (2 * math.pi) * (si / max(1, count))
-        prev = None
+        prev: tuple[int, int] | None = None
 
         for r in range(2, height):
             w = 2 * r + 1
@@ -167,7 +176,7 @@ def build_spiral_lights(height, leaves, count, bulb_step, P):
             y = r / (height - 1)
 
             theta = y * turns * 2 * math.pi + offset
-            c = round(center + math.cos(theta) * radius)  # int(round(...)) 제거 (RUF046)
+            c = round(center + math.cos(theta) * radius)
             c = clamp(c, pad, pad + w - 1)
             depth = math.sin(theta)
 
@@ -184,47 +193,46 @@ def build_spiral_lights(height, leaves, count, bulb_step, P):
                 if (r, c) in leaves:
                     wires.add((r, c))
 
-            if r % bulb_step == (si % bulb_step):
-                if (r, c) in leaves:
-                    # 빨강 포인트: yellow 70% / white 15% / red 15%
-                    p = random.random()
-                    if p < 0.70:
-                        pair = P["YELLOW"]
-                    elif p < 0.85:
-                        pair = P["WHITE"]
-                    else:
-                        pair = P["RED"]
+            if r % bulb_step == (si % bulb_step) and (r, c) in leaves:
+                # 빨강 포인트: yellow 70% / white 15% / red 15%
+                p = random.random()
+                if p < 0.70:
+                    pair = P["YELLOW"]
+                elif p < 0.85:
+                    pair = P["WHITE"]
+                else:
+                    pair = P["RED"]
 
-                    bulbs.append(
-                        {
-                            "r": r,
-                            "c": c,
-                            "depth": depth,
-                            "phase": random.uniform(0, 2 * math.pi),
-                            "pair": pair,
-                        }
-                    )
+                bulbs.append(
+                    {
+                        "r": r,
+                        "c": c,
+                        "depth": depth,
+                        "phase": random.uniform(0, 2 * math.pi),
+                        "pair": pair,
+                    }
+                )
 
-                    if random.random() < 0.22:
-                        side = c + random.choice([-2, 2])
-                        if (r, side) in leaves:
-                            bulbs.append(
-                                {
-                                    "r": r,
-                                    "c": side,
-                                    "depth": depth * 0.6,
-                                    "phase": random.uniform(0, 2 * math.pi),
-                                    "pair": pair,
-                                }
-                            )
+                if random.random() < 0.22:
+                    side = c + random.choice([-2, 2])
+                    if (r, side) in leaves:
+                        bulbs.append(
+                            {
+                                "r": r,
+                                "c": side,
+                                "depth": depth * 0.6,
+                                "phase": random.uniform(0, 2 * math.pi),
+                                "pair": pair,
+                            }
+                        )
 
             prev = (r, c)
 
     return wires, bulbs
 
 
-def draw_big_star(stdscr, top_y, center_x, P, t):
-    """Draw a large twinkling star (5x9) centered at (top_y+2, center_x)."""
+def draw_big_star(stdscr, top_y: int, center_x: int, P: dict[str, int], t: float) -> None:
+    """Draw a 9x5 star with a twinkling core and subtle glow."""
     phase = int(t * 8) % 4
     core = "★" if phase in (0, 2) else "✶"
 
@@ -250,12 +258,12 @@ def draw_big_star(stdscr, top_y, center_x, P, t):
             if random.random() < 0.35:
                 safe_add(stdscr, top_y + dy, center_x + dx, "·", glow_attr)
 
-    for r, line in enumerate(rows):
+    for rr, line in enumerate(rows):
         for i, ch in enumerate(line):
             if ch == " ":
                 continue
             x = center_x - 4 + i
-            y = top_y + r
+            y = top_y + rr
             if ch == core:
                 safe_add(stdscr, y, x, ch, core_attr)
             elif ch == "●":
@@ -263,8 +271,8 @@ def draw_big_star(stdscr, top_y, center_x, P, t):
                 safe_add(stdscr, y, x, ch, a)
 
 
-def spawn_snow(layer, n, chars, vy_lo, vy_hi, max_x):
-    """Spawn n snow particles into layer with random speed and drift."""
+def spawn_snow(layer: list[dict], n: int, chars: list[str], vy_lo: float, vy_hi: float, max_x: int) -> None:
+    """Spawn n snow particles into the given layer."""
     for _ in range(n):
         layer.append(
             {
@@ -278,35 +286,38 @@ def spawn_snow(layer, n, chars, vy_lo, vy_hi, max_x):
 
 
 def update_snow(
-    layer,
+    layer: list[dict],
     *,
-    heavy,
-    dt,
-    wind,
-    max_x,
-    max_y,
-    top,
-    left,
-    tree_w,
-    tree_height,
-    leaves,
-    ground_y,
-    ground_acc,
-    branch_snow,
-):
-    """Update snow particles; accumulate on ground and occasionally on branches."""
-    new_layer = []
+    dt: float,
+    heavy: bool,
+    max_x: int,
+    max_y: int,
+    top: int,
+    left: int,
+    tree_height: int,
+    tree_w: int,
+    leaves: set[tuple[int, int]],
+    branch_snow: dict[tuple[int, int], float],
+    wind: float,
+    ground_y: int,
+    ground_acc: list[int],
+) -> list[dict]:
+    """Advance snow particles and apply branch/ground accumulation."""
+    new_layer: list[dict] = []
+
     for p in layer:
         p["y"] += p["vy"] * dt
         drift = (p["dr"] * SNOW_DRIFT + wind * 0.18) * (1.6 if heavy else 1.0)
+
         if random.random() < 0.65:
-            p["x"] = (p["x"] + round(drift)) % max_x  # int(round(...)) 제거 (RUF046)
+            p["x"] = (p["x"] + round(drift)) % max_x
 
         yy = int(p["y"])
         xx = p["x"]
 
         tr = yy - top
         tc = xx - left
+
         if 0 <= tr < tree_height and 0 <= tc < tree_w and (tr, tc) in leaves:
             if random.random() < BRANCH_SNOW_RATE:
                 branch_snow[(tr, tc)] = min(1.0, branch_snow.get((tr, tc), 0.0) + 0.35)
@@ -320,11 +331,12 @@ def update_snow(
             continue
 
         new_layer.append(p)
+
     return new_layer
 
 
-def main(stdscr):
-    """Curses main loop: update particles and render each frame until 'q' is pressed."""
+def main(stdscr) -> None:
+    """Main curses loop: update simulation state and render each frame."""
     curses.curs_set(0)
     stdscr.nodelay(True)
     stdscr.keypad(True)
@@ -335,10 +347,11 @@ def main(stdscr):
 
     wires, bulbs = build_spiral_lights(TREE_HEIGHT, leaves, STRING_COUNT, STRING_BULB_STEP, P)
 
-    branch_snow = {}
-    snow_back, snow_front = [], []
+    branch_snow: dict[tuple[int, int], float] = {}
+    snow_back: list[dict] = []
+    snow_front: list[dict] = []
     ground_acc: list[int] = []
-    bokeh = None
+    bokeh: list[dict] | None = None
 
     t0 = time.monotonic()
     last = t0
@@ -385,35 +398,35 @@ def main(stdscr):
 
         snow_back = update_snow(
             snow_back,
-            heavy=False,
             dt=dt,
-            wind=wind,
+            heavy=False,
             max_x=max_x,
             max_y=max_y,
             top=top,
             left=left,
-            tree_w=tree_w,
             tree_height=TREE_HEIGHT,
+            tree_w=tree_w,
             leaves=leaves,
+            branch_snow=branch_snow,
+            wind=wind,
             ground_y=ground_y,
             ground_acc=ground_acc,
-            branch_snow=branch_snow,
         )
         snow_front = update_snow(
             snow_front,
-            heavy=True,
             dt=dt,
-            wind=wind,
+            heavy=True,
             max_x=max_x,
             max_y=max_y,
             top=top,
             left=left,
-            tree_w=tree_w,
             tree_height=TREE_HEIGHT,
+            tree_w=tree_w,
             leaves=leaves,
+            branch_snow=branch_snow,
+            wind=wind,
             ground_y=ground_y,
             ground_acc=ground_acc,
-            branch_snow=branch_snow,
         )
 
         if GROUND_SMOOTHING > 0:
@@ -421,7 +434,7 @@ def main(stdscr):
                 i = random.randrange(1, max_x - 1)
                 if random.random() < GROUND_SMOOTHING:
                     avg = (ground_acc[i - 1] + ground_acc[i] + ground_acc[i + 1]) / 3.0
-                    ground_acc[i] = round(avg)  # int(round(...)) 제거 (RUF046)
+                    ground_acc[i] = round(avg)
 
         if branch_snow:
             for k in list(branch_snow.keys()):
@@ -478,7 +491,7 @@ def main(stdscr):
         star_center_x = clamp(left + tree_w // 2, 4, max_x - 5)
         draw_big_star(stdscr, star_top_y, star_center_x, P, (now - t0))
 
-        # 3) 와이어(점선)
+        # 3) 와이어(점선) - GREEN DIM
         wire_attr = curses.color_pair(P["GREEN"]) | curses.A_DIM
         for (r, c) in wires:
             y = top + r
@@ -499,7 +512,7 @@ def main(stdscr):
                 attr = leaf_edge_attr if (r, c) in leaf_edges else leaf_inner_attr
                 safe_add(stdscr, y, x, ch, attr)
 
-        # 5) 전구
+        # 5) 전구 (DIM 제거)
         t = now - t0
         for b in bulbs:
             r, c = b["r"], b["c"]
