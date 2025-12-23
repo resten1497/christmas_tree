@@ -167,11 +167,10 @@ def build_spiral_lights(height, leaves, count, bulb_step, P):
             y = r / (height - 1)
 
             theta = y * turns * 2 * math.pi + offset
-            c = int(round(center + math.cos(theta) * radius))
+            c = round(center + math.cos(theta) * radius)  # int(round(...)) 제거 (RUF046)
             c = clamp(c, pad, pad + w - 1)
             depth = math.sin(theta)
 
-            # wire (sparse dotted)
             if prev is not None:
                 _, pc = prev
                 step = 1 if c >= pc else -1
@@ -185,10 +184,9 @@ def build_spiral_lights(height, leaves, count, bulb_step, P):
                 if (r, c) in leaves:
                     wires.add((r, c))
 
-            # bulbs
             if r % bulb_step == (si % bulb_step):
                 if (r, c) in leaves:
-                    # 빨강 포인트 추가: yellow 70% / white 15% / red 15%
+                    # 빨강 포인트: yellow 70% / white 15% / red 15%
                     p = random.random()
                     if p < 0.70:
                         pair = P["YELLOW"]
@@ -207,7 +205,6 @@ def build_spiral_lights(height, leaves, count, bulb_step, P):
                         }
                     )
 
-                    # occasional side bulb
                     if random.random() < 0.22:
                         side = c + random.choice([-2, 2])
                         if (r, side) in leaves:
@@ -247,7 +244,6 @@ def draw_big_star(stdscr, top_y, center_x, P, t):
         "    ●    ",
     ]
 
-    # glow around star
     if sparkle > 0.55:
         glow_attr = curses.color_pair(pair) | curses.A_DIM
         for dx, dy in [(-5, 2), (5, 2), (0, -1), (0, 6), (-3, 0), (3, 0), (-4, 4), (4, 4)]:
@@ -265,6 +261,66 @@ def draw_big_star(stdscr, top_y, center_x, P, t):
             elif ch == "●":
                 a = arm_attr if sparkle > 0.35 else dim_attr
                 safe_add(stdscr, y, x, ch, a)
+
+
+def spawn_snow(layer, n, chars, vy_lo, vy_hi, max_x):
+    """Spawn n snow particles into layer with random speed and drift."""
+    for _ in range(n):
+        layer.append(
+            {
+                "x": random.randrange(0, max_x),
+                "y": 0.0,
+                "vy": random.uniform(vy_lo, vy_hi),
+                "ch": random.choice(chars),
+                "dr": random.uniform(-1, 1),
+            }
+        )
+
+
+def update_snow(
+    layer,
+    *,
+    heavy,
+    dt,
+    wind,
+    max_x,
+    max_y,
+    top,
+    left,
+    tree_w,
+    tree_height,
+    leaves,
+    ground_y,
+    ground_acc,
+    branch_snow,
+):
+    """Update snow particles; accumulate on ground and occasionally on branches."""
+    new_layer = []
+    for p in layer:
+        p["y"] += p["vy"] * dt
+        drift = (p["dr"] * SNOW_DRIFT + wind * 0.18) * (1.6 if heavy else 1.0)
+        if random.random() < 0.65:
+            p["x"] = (p["x"] + round(drift)) % max_x  # int(round(...)) 제거 (RUF046)
+
+        yy = int(p["y"])
+        xx = p["x"]
+
+        tr = yy - top
+        tc = xx - left
+        if 0 <= tr < tree_height and 0 <= tc < tree_w and (tr, tc) in leaves:
+            if random.random() < BRANCH_SNOW_RATE:
+                branch_snow[(tr, tc)] = min(1.0, branch_snow.get((tr, tc), 0.0) + 0.35)
+                continue
+
+        if yy >= ground_y:
+            ground_acc[xx] = clamp(ground_acc[xx] + 1, 0, GROUND_ACCUM_MAX)
+            continue
+
+        if yy >= max_y - 1:
+            continue
+
+        new_layer.append(p)
+    return new_layer
 
 
 def main(stdscr):
@@ -324,60 +380,48 @@ def main(stdscr):
         spawn_back = int(max_x * SNOW_SPAWN_BACK * (dt / FRAME_DT))
         spawn_front = int(max_x * SNOW_SPAWN_FRONT * (dt / FRAME_DT))
 
-        def spawn_snow(layer, n, chars, vy_lo, vy_hi):
-            """Spawn n snow particles into layer with random speed and drift."""
-            for _ in range(n):
-                layer.append(
-                    {
-                        "x": random.randrange(0, max_x),
-                        "y": 0.0,
-                        "vy": random.uniform(vy_lo, vy_hi),
-                        "ch": random.choice(chars),
-                        "dr": random.uniform(-1, 1),
-                    }
-                )
+        spawn_snow(snow_back, spawn_back, SNOW_BACK_CHARS, 5.0, 10.0, max_x)
+        spawn_snow(snow_front, spawn_front, SNOW_FRONT_CHARS, 8.0, 15.0, max_x)
 
-        spawn_snow(snow_back, spawn_back, SNOW_BACK_CHARS, 5.0, 10.0)
-        spawn_snow(snow_front, spawn_front, SNOW_FRONT_CHARS, 8.0, 15.0)
-
-        def update_snow(layer, heavy=False):
-            """Update snow particle positions; accumulate on ground and occasionally on branches."""
-            new_layer = []
-            for p in layer:
-                p["y"] += p["vy"] * dt
-                drift = (p["dr"] * SNOW_DRIFT + wind * 0.18) * (1.6 if heavy else 1.0)
-                if random.random() < 0.65:
-                    p["x"] = (p["x"] + int(round(drift))) % max_x
-
-                yy = int(p["y"])
-                xx = p["x"]
-
-                tr = yy - top
-                tc = xx - left
-                if 0 <= tr < TREE_HEIGHT and 0 <= tc < tree_w and (tr, tc) in leaves:
-                    if random.random() < BRANCH_SNOW_RATE:
-                        branch_snow[(tr, tc)] = min(1.0, branch_snow.get((tr, tc), 0.0) + 0.35)
-                        continue
-
-                if yy >= ground_y:
-                    ground_acc[xx] = clamp(ground_acc[xx] + 1, 0, GROUND_ACCUM_MAX)
-                    continue
-
-                if yy >= max_y - 1:
-                    continue
-
-                new_layer.append(p)
-            return new_layer
-
-        snow_back = update_snow(snow_back, heavy=False)
-        snow_front = update_snow(snow_front, heavy=True)
+        snow_back = update_snow(
+            snow_back,
+            heavy=False,
+            dt=dt,
+            wind=wind,
+            max_x=max_x,
+            max_y=max_y,
+            top=top,
+            left=left,
+            tree_w=tree_w,
+            tree_height=TREE_HEIGHT,
+            leaves=leaves,
+            ground_y=ground_y,
+            ground_acc=ground_acc,
+            branch_snow=branch_snow,
+        )
+        snow_front = update_snow(
+            snow_front,
+            heavy=True,
+            dt=dt,
+            wind=wind,
+            max_x=max_x,
+            max_y=max_y,
+            top=top,
+            left=left,
+            tree_w=tree_w,
+            tree_height=TREE_HEIGHT,
+            leaves=leaves,
+            ground_y=ground_y,
+            ground_acc=ground_acc,
+            branch_snow=branch_snow,
+        )
 
         if GROUND_SMOOTHING > 0:
             for _ in range(2):
                 i = random.randrange(1, max_x - 1)
                 if random.random() < GROUND_SMOOTHING:
                     avg = (ground_acc[i - 1] + ground_acc[i] + ground_acc[i + 1]) / 3.0
-                    ground_acc[i] = int(round(avg))
+                    ground_acc[i] = round(avg)  # int(round(...)) 제거 (RUF046)
 
         if branch_snow:
             for k in list(branch_snow.keys()):
@@ -434,7 +478,7 @@ def main(stdscr):
         star_center_x = clamp(left + tree_w // 2, 4, max_x - 5)
         draw_big_star(stdscr, star_top_y, star_center_x, P, (now - t0))
 
-        # 3) 와이어(점선) - 노랑 DIM이 갈색처럼 보일 수 있어서 GREEN DIM으로 변경
+        # 3) 와이어(점선)
         wire_attr = curses.color_pair(P["GREEN"]) | curses.A_DIM
         for (r, c) in wires:
             y = top + r
@@ -442,7 +486,7 @@ def main(stdscr):
             if 0 <= y < max_y and 0 <= x < max_x:
                 safe_add(stdscr, y, x, "·", wire_attr)
 
-        # 4) 트리(선명)
+        # 4) 트리
         leaf_edge_attr = curses.color_pair(P["GREEN"]) | curses.A_BOLD
         leaf_inner_attr = curses.color_pair(P["GREEN"])
         for (r, c) in leaves:
@@ -455,7 +499,7 @@ def main(stdscr):
                 attr = leaf_edge_attr if (r, c) in leaf_edges else leaf_inner_attr
                 safe_add(stdscr, y, x, ch, attr)
 
-        # 5) 전구 - 어두운 상태에서도 DIM을 빼서 '갈색' 느낌 제거
+        # 5) 전구
         t = now - t0
         for b in bulbs:
             r, c = b["r"], b["c"]
@@ -481,7 +525,7 @@ def main(stdscr):
                 attr = curses.color_pair(pair)
             else:
                 ch = "o"
-                attr = curses.color_pair(pair)  # <- DIM 제거
+                attr = curses.color_pair(pair)
 
             safe_add(stdscr, y, x, ch, attr)
 
